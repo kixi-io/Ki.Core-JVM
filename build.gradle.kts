@@ -1,7 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-    kotlin("jvm") version "2.0.20"
+    kotlin("jvm") version "2.3.20"
     `java-library`
     `maven-publish`
     id("org.jetbrains.dokka") version "1.9.20"
@@ -92,7 +92,7 @@ tasks.test {
 // Publishing
 // ============================================================================
 
-val javadocJar by tasks.named("dokkaJavadocJar")
+val javadocJar = tasks.named("dokkaJavadocJar")
 
 publishing {
     repositories {
