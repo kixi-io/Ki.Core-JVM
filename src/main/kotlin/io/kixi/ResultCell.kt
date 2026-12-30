@@ -80,7 +80,7 @@ data class CellError(val message: String)
  * [formula] is what to save.
  *
  * ```kotlin
- * val total = ResultCell.of(CellLine.parse("B2:B6"), CellFunction.SUM, grid)
+ * val total = ResultCell.of(CellLine.of(Coordinate.parse("B2"), CellDirection.DOWN, 5), CellFunction.SUM, grid)
  * total.toString()     // "B7 = sum(B2:B6)"
  * total.formula        // "=sum(B2:B6)"
  * total.valueIn(grid)
@@ -98,6 +98,43 @@ data class ResultCell(val cell: Coordinate, val function: CellFunction, val from
 
     /** What it shows now. For results that are worked out from other results, see [valuesIn]. */
     fun valueIn(grid: Grid<*>): Any? = function.of(grid[from])
+
+    /**
+     * This result after [count] rows were inserted above number [at]. Rows right between it and the cells above that it is
+     * worked out from become part of those, so that a total has what is added at the end of its line.
+     */
+    fun afterRowsInserted(at: Int, count: Int = 1): ResultCell = ResultCell(
+        if (cell.y >= at) cell.down(count) else cell,
+        from.mapAreas { it.resized(it.columns, it.rows.inserted(at, count, joins = cell.y == at && cell.x in it.columns)) }!!,
+    )
+
+    /** The same for columns, and a result on the right. */
+    fun afterColumnsInserted(at: Int, count: Int = 1): ResultCell = ResultCell(
+        if (cell.x >= at) cell.right(count) else cell,
+        from.mapAreas { it.resized(it.columns.inserted(at, count, joins = cell.x == at && cell.y in it.rows), it.rows) }!!,
+    )
+
+    /** This result after the rows [gone] were deleted. Null when it was in one, or all that it is worked out from. */
+    fun afterRowsDeleted(gone: IntRange): ResultCell? {
+        if (cell.y in gone) return null
+        return ResultCell(cell.up(gone.count { it < cell.y }), from.mapAreas { area -> area.rows.deleted(gone)?.let { area.resized(area.columns, it) } } ?: return null)
+    }
+
+    fun afterColumnsDeleted(gone: IntRange): ResultCell? {
+        if (cell.x in gone) return null
+        return ResultCell(cell.left(gone.count { it < cell.x }), from.mapAreas { area -> area.columns.deleted(gone)?.let { area.resized(it, area.rows) } } ?: return null)
+    }
+
+    private fun ResultCell(cell: Coordinate, from: CellSet) = ResultCell(cell, function, from)
+
+    private fun IntRange.inserted(at: Int, count: Int, joins: Boolean): IntRange =
+        (if (first >= at) first + count else first)..(if (last >= at || joins && last == at - 1) last + count else last)
+
+    private fun IntRange.deleted(gone: IntRange): IntRange? {
+        val left = count { it !in gone }
+        val start = first - gone.count { it < first }
+        return if (left == 0) null else start until start + left
+    }
 
     override fun toString(): String = "${cell.toSheetNotation()} = ${formula.drop(1)}"
 
@@ -155,11 +192,39 @@ data class ResultCell(val cell: Coordinate, val function: CellFunction, val from
          */
         @JvmStatic
         fun of(line: CellLine, function: CellFunction, grid: Grid<*>): ResultCell {
-            val last = line.forward.end
-            val rest = line.without(last)
-            return if (rest.isNotEmpty() && grid[last] == null) ResultCell(last, function, set(rest.single()))
-            else ResultCell(line.next, function, set(line))
+            val rest = line.without(line.last)
+            return if (rest.isNotEmpty() && grid[line.last] == null) ResultCell(line.last, function, CellSet.of(rest.single()))
+            else ResultCell(line.next, function, CellSet.of(line))
         }
+
+        /**
+         * The result of a line, or one below each column of a block. They go in the block's last row when that is empty.
+         * When its last column is empty, there is one for each row in that, and one of all in the corner where both are.
+         * Columns and rows that have only text get none.
+         */
+        @JvmStatic
+        fun allOf(area: CellArea, function: CellFunction, grid: Grid<*>): List<ResultCell> {
+            if (area is CellLine) return listOf(of(area, function, grid))
+            val (left, right) = area.columns.first to area.columns.last
+            val (top, bottom) = area.rows.first to area.rows.last
+            fun hasOnlyText(cells: Iterable<Coordinate>) = cells.mapNotNull { grid[it] }.let { found -> found.isNotEmpty() && found.none(::isNumber) }
+            // What the last row and column say about a row or column of words, such as "Total", doesn't matter.
+            val atBottom = area.columns.none { x -> !hasOnlyText(area.resized(x..x, top until bottom)) && grid[x, bottom] != null }
+            val atRight = area.rows.none { y -> !hasOnlyText(area.resized(left until right, y..y)) && grid[right, y] != null }
+            val columns = left..if (atRight) right - 1 else right
+            val rows = top..if (atBottom) bottom - 1 else bottom
+            fun result(x: Int, y: Int, columns: IntRange, rows: IntRange): ResultCell? {
+                val from = area.resized(columns, rows)
+                return if (hasOnlyText(from)) null else ResultCell(Coordinate.standard(x, y, area.start.z), function, CellSet.of(from))
+            }
+            return listOfNotNull(
+                *(if (atBottom || !atRight) columns.map { result(it, rows.last + 1, it..it, rows) } else emptyList()).toTypedArray(),
+                *(if (atRight) rows.map { result(right, it, columns, it..it) } else emptyList()).toTypedArray(),
+                if (atBottom && atRight) result(right, bottom, columns, rows) else null,
+            )
+        }
+
+        private fun isNumber(value: Any?) = value is Number || value is Quantity<*>
 
         /**
          * The result that [cell] is most likely meant to have, as the Sum button of a spreadsheet guesses it: of the
@@ -173,12 +238,10 @@ data class ResultCell(val cell: Coordinate, val function: CellFunction, val from
                     val y = cell.y + direction.dy * steps
                     return if (x in 0 until grid.width && y in 0 until grid.height) Coordinate.standard(x, y) else null
                 }
-                val found = generateSequence(1) { it + 1 }.map(::at).takeWhile { it != null && grid[it].let { value -> value is Number || value is Quantity<*> } }.toList()
+                val found = generateSequence(1) { it + 1 }.map(::at).takeWhile { it != null && isNumber(grid[it]) }.toList()
                 return if (found.isEmpty()) null else CellLine(found.last()!!, found.first()!!)
             }
-            return (numbers(CellDirection.UP) ?: numbers(CellDirection.LEFT))?.let { ResultCell(cell, function, set(it)) }
+            return (numbers(CellDirection.UP) ?: numbers(CellDirection.LEFT))?.let { ResultCell(cell, function, CellSet.of(it)) }
         }
-
-        private fun set(line: CellLine) = CellSet.of(line.start).add(line)
     }
 }

@@ -232,8 +232,8 @@ class Grid<T> constructor(
     /** The values in the cells of [cells], each once, in the order they were added. */
     operator fun get(cells: CellSet): List<T?> = cells.map { get(it) }
 
-    /** The set of one cell, such as `"B2"`, to add lines and other cells to: `grid.cells("B2").down(5)`. */
-    fun cells(origin: String): CellSet = CellSet.of(origin)
+    /** A cell to add lines, blocks and other cells to, as in `grid.cells("B2").down(5)`, or all of them at once: `"B2:D6"`. */
+    fun cells(text: String): CellSet = CellSet.parse(text)
 
     /** The sum of the numbers or quantities in [cells], as [CellFunction.SUM] gives it. */
     fun sum(cells: CellSet): Any? = CellFunction.SUM.of(get(cells))
