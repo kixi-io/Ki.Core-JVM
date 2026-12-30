@@ -207,4 +207,9 @@ class CellSetTest : FunSpec({
             shouldThrow<IllegalArgumentException> { CellFunction.SUM.of(listOf(1, Quantity.parse("2g"))) }
         }
     }
+
+    test("a formula that names far more cells than there are is an error at once") {
+        val huge = ResultCell.parse(Coordinate.parse("A2"), "=sum(B1:ZZZ999999)")
+        ResultCell.valuesIn(Grid.of<Any>(2, 2, 1), listOf(huge)) shouldBe mapOf(huge.cell to CellError("There is no cell C1"))
+    }
 })

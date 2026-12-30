@@ -174,7 +174,10 @@ data class ResultCell(val cell: Coordinate, val function: CellFunction, val from
                 if (cell in values) return values[cell]
                 if (!open.add(cell)) return CellError("${cell.toSheetNotation()} is worked out from itself")
                 val value = try {
-                    result.function.of(result.from.map(::value))
+                    // Looked for first, since a formula can name far more cells than there are.
+                    val missing = result.from.areas.filter { it.columns.last >= grid.width || it.rows.last >= grid.height }
+                        .firstNotNullOfOrNull { area -> area.firstOrNull { (it.x >= grid.width || it.y >= grid.height) && it !in byCell } }
+                    if (missing != null) value(missing) else result.function.of(result.from.map(::value))
                 } catch (e: RuntimeException) {
                     CellError(e.message ?: "Can't be worked out")
                 }
